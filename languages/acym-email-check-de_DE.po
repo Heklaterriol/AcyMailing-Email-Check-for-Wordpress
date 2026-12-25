@@ -256,3 +256,18 @@ msgstr "Verbotenes Wort im Namen: %s"
 msgid "Name too long"
 msgstr "Name zu lang"
 
+msgid "Active"
+msgstr "Aktiviert"
+
+msgid "Confirmed"
+msgstr "Bestätigt"
+
+msgid "Registered on"
+msgstr "Registriert am"
+
+msgid "Yes"
+msgstr "Ja"
+
+msgid "No"
+msgstr "Nein"
+

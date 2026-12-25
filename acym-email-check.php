@@ -4,7 +4,7 @@
  * Description: Rates AcyMailing subscribers for suspicious e-mail addresses. Delete, deactivate or mark them as safe.
  * Text Domain: acym-email-check
  * Domain Path: /languages
- * Version: 1.4.1
+ * Version: 1.5.0
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  */
@@ -17,7 +17,7 @@ final class Acym_Email_Check
 {
     const SLUG = 'acym-email-check';
     const PER_PAGE = 100;
-    const VERSION = '1.4.1';
+    const VERSION = '1.5.0';
     const BATCH = 100;
     const TYPOS = [
         'gmial.com' => 'gmail.com', 'gmai.com' => 'gmail.com', 'gamil.com' => 'gmail.com', 'gnail.com' => 'gmail.com',
@@ -797,33 +797,77 @@ final class Acym_Email_Check
         echo '</tbody></table>';
     }
 
+    private static function status_icon($on)
+    {
+        $label = $on ? esc_attr__('Yes', 'acym-email-check') : esc_attr__('No', 'acym-email-check');
+        $class = $on ? 'acymicon-check-circle acym__color__green' : 'acymicon-times-circle acym__color__red';
+        return '<i class="' . $class . '" title="' . $label . '" aria-label="' . $label . '" role="img"></i>';
+    }
+
+    /** Bindet die Icon-Schrift von AcyMailing ein; ohne Schrift werden normale Zeichen angezeigt. */
+    private static function icon_style()
+    {
+        $base = WP_PLUGIN_DIR . '/acymailing/media';
+        $font = '';
+        foreach (['', '/*', '/*/*'] as $depth) {
+            $found = glob($base . $depth . '/fonts/acymicon.woff2');
+            if ($found) {
+                $font = plugins_url(substr($found[0], strlen(WP_PLUGIN_DIR) + 1));
+                break;
+            }
+        }
+        $check = $font ? '\\e206' : '\\2714';
+        $times = $font ? '\\ef08' : '\\2716';
+        echo '<style>';
+        if ($font) {
+            echo '@font-face{font-family:"acymicon";src:url("' . esc_url($font) . '") format("woff2")}';
+        }
+        echo '#aec-list i[class^="acymicon-"]{font-family:' . ($font ? '"acymicon"' : 'inherit') . ';font-style:normal;font-size:18px}'
+            . '#aec-list .acymicon-check-circle::before{content:"' . $check . '"}'
+            . '#aec-list .acymicon-times-circle::before{content:"' . $times . '"}'
+            . '#aec-list .acym__color__green{color:#00a32a}#aec-list .acym__color__red{color:#d63638}</style>';
+    }
+
     private static function listing($safe)
     {
         global $wpdb;
         self::cleanup();
         $table = self::table($safe ? 'aec_whitelist' : 'aec_results');
-        $order = $safe ? 'marked_at DESC' : 'score DESC, user_id';
+        $order = $safe ? 't.marked_at DESC' : 't.score DESC, t.user_id';
         $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM $table");
         $pages = max(1, (int) ceil($total / self::PER_PAGE));
         $paged = min($pages, max(1, absint($_GET['paged'] ?? 1)));
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table ORDER BY $order LIMIT %d OFFSET %d", self::PER_PAGE, ($paged - 1) * self::PER_PAGE));
+        $users = self::table('acym_user');
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT t.*, u.name AS acy_name, u.active, u.confirmed, u.creation_date FROM $table t LEFT JOIN $users u ON u.id = t.user_id ORDER BY $order LIMIT %d OFFSET %d", self::PER_PAGE, ($paged - 1) * self::PER_PAGE));
 
         if (!$safe) {
             echo '<p><button class="button button-primary" id="aec-scan">' . esc_html__('Start scan', 'acym-email-check') . '</button> <span id="aec-status"></span></p>';
             self::script();
         }
+        self::icon_style();
         echo '<p>' . esc_html(sprintf(__('Entries: %d', 'acym-email-check'), $total)) . '</p>';
         echo '<form id="aec-list" method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="aec_action">';
         wp_nonce_field('aec_action');
         echo '<table class="widefat striped"><thead><tr><td class="check-column"><input type="checkbox"></td><th>' . esc_html__('E-mail', 'acym-email-check') . '</th>';
-        echo $safe ? '<th>' . esc_html__('Marked on', 'acym-email-check') . '</th>' : '<th>' . esc_html__('Name', 'acym-email-check') . '</th><th>' . esc_html__('Score', 'acym-email-check') . '</th><th>' . esc_html__('Reasons', 'acym-email-check') . '</th>';
+        echo '<th>' . esc_html__('Name', 'acym-email-check') . '</th><th>' . esc_html__('Active', 'acym-email-check') . '</th><th>'
+            . esc_html__('Confirmed', 'acym-email-check') . '</th><th>' . esc_html__('Registered on', 'acym-email-check') . '</th>';
+        echo $safe
+            ? '<th>' . esc_html__('Marked on', 'acym-email-check') . '</th>'
+            : '<th>' . esc_html__('Score', 'acym-email-check') . '</th><th>' . esc_html__('Reasons', 'acym-email-check') . '</th>';
         echo '</tr></thead><tbody>';
         foreach ($rows as $row) {
-            echo '<tr><th class="check-column"><input type="checkbox" name="ids[]" value="' . (int) $row->user_id . '"></th><td>' . esc_html($row->email) . '</td>';
+            $url = admin_url('admin.php?page=acymailing_users&ctrl=users&task=edit&userId=' . (int) $row->user_id);
+            // Gespeicherte Daten sind in UTC; Anzeige in der Zeitzone der Website.
+            $registered = $row->creation_date ? get_date_from_gmt($row->creation_date, get_option('date_format') . ' H:i') : '';
+            echo '<tr><th class="check-column"><input type="checkbox" name="ids[]" value="' . (int) $row->user_id . '"></th>';
+            echo '<td><a href="' . esc_url($url) . '" target="_blank" rel="noopener">' . esc_html($row->email) . '</a></td>';
+            echo '<td>' . esc_html((string) $row->acy_name) . '</td>';
+            echo '<td>' . self::status_icon($row->active) . '</td><td>' . self::status_icon($row->confirmed) . '</td>';
+            echo '<td>' . esc_html($registered) . '</td>';
             if ($safe) {
                 echo '<td>' . esc_html($row->marked_at) . '</td>';
             } else {
-                echo '<td>' . esc_html($row->name) . '</td><td>' . (int) $row->score . '</td><td>' . esc_html(self::format_reasons($row->reasons)) . '</td>';
+                echo '<td>' . (int) $row->score . '</td><td>' . esc_html(self::format_reasons($row->reasons)) . '</td>';
             }
             echo '</tr>';
         }

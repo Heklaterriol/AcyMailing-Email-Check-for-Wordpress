@@ -18,7 +18,7 @@ A WordPress plugin that finds suspicious AcyMailing subscribers and can reject o
 
 ## Usage
 
-Click **Start scan**. Subscribers whose score reaches the threshold (default 40) are listed with the reasons. Keep the page open until the scan has finished. Each new scan rebuilds the list.
+Click **Start scan**. Subscribers whose score reaches the threshold (default 40) are listed with name, activation and confirmation status, registration date and the reasons. The e-mail address links to the subscriber in AcyMailing (new tab). Keep the page open until the scan has finished. Each new scan rebuilds the list.
 
 Select entries and choose:
 
