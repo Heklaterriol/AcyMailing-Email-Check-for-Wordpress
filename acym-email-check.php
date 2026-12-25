@@ -4,7 +4,7 @@
  * Description: Rates AcyMailing subscribers for suspicious e-mail addresses. Delete, deactivate or mark them as safe.
  * Text Domain: acym-email-check
  * Domain Path: /languages
- * Version: 1.4.0
+ * Version: 1.4.1
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  */
@@ -17,7 +17,7 @@ final class Acym_Email_Check
 {
     const SLUG = 'acym-email-check';
     const PER_PAGE = 100;
-    const VERSION = '1.4.0';
+    const VERSION = '1.4.1';
     const BATCH = 100;
     const TYPOS = [
         'gmial.com' => 'gmail.com', 'gmai.com' => 'gmail.com', 'gamil.com' => 'gmail.com', 'gnail.com' => 'gmail.com',
@@ -561,8 +561,11 @@ final class Acym_Email_Check
     private static function load_acym()
     {
         $init = WP_PLUGIN_DIR . '/acymailing/back/Core/init.php';
-        return file_exists($init) && include_once $init
-            && class_exists('AcyMailing\Classes\UserClass');
+        if (!file_exists($init)) {
+            return false;
+        }
+        include_once $init;
+        return class_exists('AcyMailing\Classes\UserClass');
     }
 
     public static function handle_action()
@@ -611,7 +614,16 @@ final class Acym_Email_Check
                 $class->deactivate($valid);
                 $code = 'deactivated';
             } else {
-                $class->delete($valid);
+                // Zweiter Parameter = forceDelete: sonst filtert AcyMailing die IDs nach seinen eigenen
+                // Rechten und löscht unter Umständen nichts. Die Berechtigung ist oben bereits geprüft.
+                try {
+                    $class->delete($valid, true);
+                } catch (\Throwable $e) {
+                    set_transient('aec_error', $e->getMessage(), MINUTE_IN_SECONDS * 5);
+                }
+                if ($wpdb->last_error !== '') {
+                    set_transient('aec_error', $wpdb->last_error, MINUTE_IN_SECONDS * 5);
+                }
                 $left = array_map('intval', $wpdb->get_col("SELECT id FROM $users WHERE id IN ($in)"));
                 foreach ($rows as $row) {
                     if (!in_array((int) $row->user_id, $left, true)) {
@@ -674,6 +686,11 @@ final class Acym_Email_Check
             return;
         }
         $changed = absint($_GET['c'] ?? 0);
+        $error = get_transient('aec_error');
+        if ($error) {
+            delete_transient('aec_error');
+            echo '<div class="notice notice-error"><p>' . esc_html($error) . '</p></div>';
+        }
         $tab = isset($_GET['tab']) ? sanitize_key($_GET['tab']) : 'results';
         echo '<div class="wrap"><h1>' . esc_html__('AcyMailing E-mail Check', 'acym-email-check') . '</h1>';
         $code = isset($_GET['msg']) ? sanitize_key($_GET['msg']) : '';
