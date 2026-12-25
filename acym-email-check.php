@@ -4,7 +4,7 @@
  * Description: Rates AcyMailing subscribers for suspicious e-mail addresses. Delete, deactivate or mark them as safe.
  * Text Domain: acym-email-check
  * Domain Path: /languages
- * Version: 1.3.0
+ * Version: 1.4.0
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  */
@@ -17,9 +17,8 @@ final class Acym_Email_Check
 {
     const SLUG = 'acym-email-check';
     const PER_PAGE = 100;
-    const VERSION = '1.3.0';
+    const VERSION = '1.4.0';
     const BATCH = 100;
-    const DISPOSABLE = 'mailinator.com guerrillamail.com 10minutemail.com tempmail.com temp-mail.org yopmail.com trashmail.com trashmail.de wegwerfmail.de sharklasers.com getnada.com dispostable.com maildrop.cc throwawaymail.com fakeinbox.com mailnesia.com mintemail.com emailondeck.com mohmal.com spam4.me';
     const TYPOS = [
         'gmial.com' => 'gmail.com', 'gmai.com' => 'gmail.com', 'gamil.com' => 'gmail.com', 'gnail.com' => 'gmail.com',
         'gmail.con' => 'gmail.com', 'gmail.co' => 'gmail.com', 'hotmial.com' => 'hotmail.com', 'hotmai.com' => 'hotmail.com',
@@ -54,6 +53,9 @@ final class Acym_Email_Check
             'link' => __('Link in name', 'acym-email-check'),
             'disposable' => __('Disposable domain', 'acym-email-check'),
             'typo' => __('Typo? Meant %s', 'acym-email-check'),
+            'blocked' => __('Blocked by your list', 'acym-email-check'),
+            'nameword' => __('Forbidden word in name: %s', 'acym-email-check'),
+            'namelen' => __('Name too long', 'acym-email-check'),
             'bounce' => __('Bounce recorded', 'acym-email-check'),
             'dots' => __('Unusually many dots', 'acym-email-check'),
             'consonants' => __('Long consonant sequence', 'acym-email-check'),
@@ -84,7 +86,9 @@ final class Acym_Email_Check
     {
         register_activation_hook(__FILE__, [__CLASS__, 'install']);
         register_deactivation_hook(__FILE__, function () {
-            wp_clear_scheduled_hook('aec_cleanup');
+            foreach (['aec_cleanup', 'aec_scheduled_scan', 'aec_scheduled_step'] as $hook) {
+                wp_clear_scheduled_hook($hook);
+            }
         });
         add_action('admin_init', function () {
             if (get_option('aec_version') !== self::VERSION) {
@@ -93,6 +97,20 @@ final class Acym_Email_Check
         });
         add_action('aec_cleanup', [__CLASS__, 'cleanup']);
         add_action('init', [__CLASS__, 'load_language']);
+        add_filter('cron_schedules', function ($schedules) {
+            $schedules['aec_weekly'] = ['interval' => WEEK_IN_SECONDS, 'display' => 'AEC weekly'];
+            $schedules['aec_monthly'] = ['interval' => 30 * DAY_IN_SECONDS, 'display' => 'AEC monthly'];
+            return $schedules;
+        });
+        add_action('aec_scheduled_scan', [__CLASS__, 'scheduled_step']);
+        add_action('aec_scheduled_step', [__CLASS__, 'scheduled_step']);
+        add_action('acym_load_installed_integrations', function (&$integrations) {
+            if (self::settings()['check_acym']) {
+                $integrations[] = ['className' => 'plgAcymAecemailcheck', 'path' => __DIR__ . '/integration'];
+            }
+        }, 10, 1);
+        add_filter('registration_errors', [__CLASS__, 'check_wp_registration'], 10, 3);
+        add_filter('woocommerce_registration_errors', [__CLASS__, 'check_wp_registration'], 10, 3);
         add_action('admin_menu', function () {
             add_management_page(__('E-mail check', 'acym-email-check'), __('AcyMailing E-mail Check', 'acym-email-check'), 'manage_options', self::SLUG, [__CLASS__, 'page']);
         });
@@ -127,6 +145,16 @@ final class Acym_Email_Check
             marked_at datetime NOT NULL,
             PRIMARY KEY  (user_id)
         ) $charset;");
+        dbDelta('CREATE TABLE ' . self::table('aec_log') . " (
+            id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            created datetime NOT NULL,
+            action varchar(20) NOT NULL,
+            email varchar(255) NOT NULL,
+            reasons text NOT NULL,
+            user_id bigint(20) unsigned NOT NULL DEFAULT 0,
+            PRIMARY KEY  (id),
+            KEY created (created)
+        ) $charset;");
         if (!wp_next_scheduled('aec_cleanup')) {
             wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'aec_cleanup');
         }
@@ -137,6 +165,8 @@ final class Acym_Email_Check
     public static function cleanup()
     {
         global $wpdb;
+        $limit = gmdate('Y-m-d H:i:s', time() - (int) self::settings()['logdays'] * DAY_IN_SECONDS);
+        $wpdb->query($wpdb->prepare('DELETE FROM ' . self::table('aec_log') . ' WHERE created < %s', $limit));
         $users = self::table('acym_user');
         if (!self::column_exists($users, 'email')) {
             return;
@@ -149,7 +179,10 @@ final class Acym_Email_Check
 
     private static function settings()
     {
-        return wp_parse_args(get_option('aec_settings', []), ['threshold' => 40, 'disposable' => '', 'safe' => '']);
+        return wp_parse_args(get_option('aec_settings', []), [
+            'threshold' => 40, 'disposable' => '', 'safe' => '', 'blocked' => '', 'namewords' => '', 'namemax' => 0,
+            'check_acym' => 0, 'check_wp' => 0, 'schedule' => '', 'notify' => 0, 'logdays' => 90,
+        ]);
     }
 
     private static function words($text)
@@ -195,6 +228,14 @@ final class Acym_Email_Check
     /** false = nimmt sicher keine Mail an; bei DNS-Fehlern true (keine Strafpunkte). */
     private static function accepts_mail($domain)
     {
+        // Gegenprobe: Liefert der Resolver nicht einmal gmail.com, sind leere Antworten wertlos.
+        static $dns_works = null;
+        if ($dns_works === null) {
+            $dns_works = (bool) @dns_get_record('gmail.com.', DNS_MX);
+        }
+        if (!$dns_works) {
+            return true;
+        }
         $key = 'aec_dns_' . md5($domain);
         $cached = get_transient($key);
         if ($cached !== false) {
@@ -216,6 +257,30 @@ final class Acym_Email_Check
         }
         set_transient($key, $ok ? 'yes' : 'no', DAY_IN_SECONDS);
         return $ok;
+    }
+
+    /** Trifft die Domain selbst oder eine übergeordnete Domain einen Eintrag der Liste? */
+    private static function in_domain_list($domain, array $list)
+    {
+        $parts = explode('.', $domain);
+        while (count($parts) > 1) {
+            if (isset($list[implode('.', $parts)])) {
+                return true;
+            }
+            array_shift($parts);
+        }
+        return false;
+    }
+
+    private static function disposable_list()
+    {
+        static $list = null;
+        if ($list === null) {
+            $lines = file(__DIR__ . '/data/disposable.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            $list = array_flip($lines ? $lines : []);
+        }
+        $own = array_map([__CLASS__, 'canonical'], self::words(self::settings()['disposable']));
+        return $list + array_flip($own);
     }
 
     public static function evaluate($user, $clicked, $bounces)
@@ -247,12 +312,26 @@ final class Acym_Email_Check
             $reasons[] = [$code, $points, $arg];
         };
 
-        $disposable = array_map([__CLASS__, 'canonical'], array_merge(self::words(self::DISPOSABLE), self::words($s['disposable'])));
-        foreach ($disposable as $d) {
-            if ($domain === $d || substr($domain, -strlen($d) - 1) === '.' . $d) {
-                $add(60, 'disposable');
+        foreach (self::words($s['blocked']) as $entry) {
+            $entry = self::canonical(ltrim($entry, '@'));
+            $suffix = '.' . ltrim($entry, '.');
+            if ($email === $entry || $domain === $entry || substr($domain, -strlen($suffix)) === $suffix) {
+                $add(100, 'blocked');
                 break;
             }
+        }
+        foreach (array_filter(array_map('trim', preg_split('/[,\r\n]+/', $s['namewords']))) as $word) {
+            if (self::contains((string) $user->name, $word)) {
+                $add(100, 'nameword', $word);
+                break;
+            }
+        }
+        $length = function_exists('mb_strlen') ? mb_strlen((string) $user->name, 'UTF-8') : strlen((string) $user->name);
+        if ((int) $s['namemax'] > 0 && $length > (int) $s['namemax']) {
+            $add(100, 'namelen');
+        }
+        if (self::in_domain_list($domain, self::disposable_list())) {
+            $add(60, 'disposable');
         }
         if (isset(self::TYPOS[$domain])) {
             $add(50, 'typo', self::TYPOS[$domain]);
@@ -300,6 +379,54 @@ final class Acym_Email_Check
         return [min(100, $score), $reasons];
     }
 
+    private static function contains($text, $word)
+    {
+        return function_exists('mb_stripos') ? mb_stripos($text, $word, 0, 'UTF-8') !== false : stripos($text, $word) !== false;
+    }
+
+    /* ---------- Schutz bei der Anmeldung ---------- */
+
+    /** Leerer Text = erlaubt. Blockiert nur klare Fälle, keine Muster-Vermutungen. */
+    public static function check_registration($email, $name)
+    {
+        $user = (object) ['email' => $email, 'name' => $name, 'confirmed' => 1];
+        list(, $reasons) = self::evaluate($user, true, 0);
+        $hard = ['syntax', 'nomail', 'link', 'disposable', 'blocked', 'nameword', 'namelen'];
+        $hits = array_values(array_filter($reasons, function ($r) use ($hard) {
+            return in_array($r[0], $hard, true);
+        }));
+        if (!$hits) {
+            return '';
+        }
+        self::log('blocked', $email, wp_json_encode($hits));
+        return in_array($hits[0][0], ['link', 'nameword', 'namelen'], true)
+            ? __('Please enter a valid name.', 'acym-email-check')
+            : __('Please enter a valid e-mail address.', 'acym-email-check');
+    }
+
+    public static function check_wp_registration($errors, $login, $email)
+    {
+        if (self::settings()['check_wp'] && $email !== '') {
+            $message = self::check_registration($email, $login);
+            if ($message !== '') {
+                $errors->add('aec_blocked', esc_html($message));
+            }
+        }
+        return $errors;
+    }
+
+    private static function log($action, $email, $reasons = '')
+    {
+        global $wpdb;
+        $wpdb->insert(self::table('aec_log'), [
+            'created' => gmdate('Y-m-d H:i:s'),
+            'action'  => $action,
+            'email'   => (string) $email,
+            'reasons' => $reasons,
+            'user_id' => get_current_user_id(),
+        ]);
+    }
+
     private static function column_exists($table, $column)
     {
         global $wpdb;
@@ -311,23 +438,55 @@ final class Acym_Email_Check
     {
         global $wpdb;
         if ($wpdb->last_error !== '') {
-            wp_send_json_error(__('Database error:', 'acym-email-check') . ' ' . $wpdb->last_error);
+            throw new RuntimeException(__('Database error:', 'acym-email-check') . ' ' . $wpdb->last_error);
         }
     }
 
     public static function ajax_scan()
     {
-        global $wpdb;
         check_ajax_referer('aec_scan');
         if (!current_user_can('manage_options')) {
             wp_send_json_error(__('Permission denied', 'acym-email-check'), 403);
         }
+        try {
+            wp_send_json_success(self::scan_step(isset($_POST['last']) ? absint($_POST['last']) : 0));
+        } catch (RuntimeException $e) {
+            wp_send_json_error($e->getMessage());
+        }
+    }
+
+    public static function scheduled_step($last = 0)
+    {
+        try {
+            $step = self::scan_step((int) $last);
+        } catch (RuntimeException $e) {
+            error_log('AcyMailing E-Mail Check: ' . $e->getMessage());
+            return;
+        }
+        if (!$step['finished']) {
+            wp_schedule_single_event(time() + 30, 'aec_scheduled_step', [$step['last']]);
+            return;
+        }
+        global $wpdb;
+        $total = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . self::table('aec_results'));
+        if ($total && self::settings()['notify']) {
+            wp_mail(
+                get_option('admin_email'),
+                __('AcyMailing E-mail Check', 'acym-email-check'),
+                sprintf(__('The scheduled scan found %d suspicious subscribers.', 'acym-email-check'), $total)
+                    . "\n\n" . admin_url('tools.php?page=' . self::SLUG)
+            );
+        }
+    }
+
+    private static function scan_step($last)
+    {
+        global $wpdb;
         $users = self::table('acym_user');
         if (!self::column_exists($users, 'email')) {
-            wp_send_json_error(__('AcyMailing table not found.', 'acym-email-check'));
+            throw new RuntimeException(__('AcyMailing table not found.', 'acym-email-check'));
         }
         $results = self::table('aec_results');
-        $last = isset($_POST['last']) ? absint($_POST['last']) : 0;
 
         if ($last === 0) {
             $wpdb->query("DELETE FROM $results");
@@ -380,7 +539,7 @@ final class Acym_Email_Check
             }
         }
 
-        wp_send_json_success(['last' => $last, 'done' => $done, 'skipped' => $skipped, 'finished' => !$batch || (count($batch) < self::BATCH && $done === count($batch))]);
+        return (['last' => $last, 'done' => $done, 'skipped' => $skipped, 'finished' => !$batch || (count($batch) < self::BATCH && $done === count($batch))]);
     }
 
     /* ---------- Aktionen ---------- */
@@ -421,12 +580,15 @@ final class Acym_Email_Check
         $users = self::table('acym_user');
 
         if ($do === 'unmark') {
+            foreach ($wpdb->get_col("SELECT email FROM $white WHERE user_id IN ($in)") as $email) {
+                self::log('unmarked', $email);
+            }
             $wpdb->query("DELETE FROM $white WHERE user_id IN ($in)");
             self::back('unmarked', count($ids), 'safe');
         }
 
         // Nur Einträge bearbeiten, deren Adresse noch der geprüften entspricht.
-        $rows = $wpdb->get_results("SELECT r.user_id, r.email FROM $results r INNER JOIN $users u ON u.id = r.user_id AND BINARY u.email = BINARY r.email WHERE r.user_id IN ($in)");
+        $rows = $wpdb->get_results("SELECT r.user_id, r.email, r.reasons FROM $results r INNER JOIN $users u ON u.id = r.user_id AND BINARY u.email = BINARY r.email WHERE r.user_id IN ($in)");
         $valid = array_map('intval', wp_list_pluck($rows, 'user_id'));
         $changed = count($ids) - count($valid);
         if (!$valid) {
@@ -451,11 +613,21 @@ final class Acym_Email_Check
             } else {
                 $class->delete($valid);
                 $left = array_map('intval', $wpdb->get_col("SELECT id FROM $users WHERE id IN ($in)"));
+                foreach ($rows as $row) {
+                    if (!in_array((int) $row->user_id, $left, true)) {
+                        self::log('deleted', $row->email, $row->reasons);
+                    }
+                }
                 self::cleanup();
                 if ($left) {
                     self::back('partial', count($left), 'results', $changed);
                 }
                 $code = 'deleted';
+            }
+        }
+        if ($code !== 'deleted') {
+            foreach ($rows as $row) {
+                self::log($code, $row->email, $row->reasons);
             }
         }
         $wpdb->query("DELETE FROM $results WHERE user_id IN ($in)");
@@ -465,11 +637,32 @@ final class Acym_Email_Check
     public static function save_settings()
     {
         self::guard('aec_settings');
+        $text = function ($key) {
+            return sanitize_textarea_field(wp_unslash($_POST[$key] ?? ''));
+        };
+        $schedule = sanitize_key($_POST['schedule'] ?? '');
+        $schedule = in_array($schedule, ['aec_weekly', 'aec_monthly'], true) ? $schedule : '';
+        $old = self::settings()['schedule'];
         update_option('aec_settings', [
             'threshold'  => max(1, min(100, absint($_POST['threshold'] ?? 40))),
-            'disposable' => sanitize_textarea_field(wp_unslash($_POST['disposable'] ?? '')),
-            'safe'       => sanitize_textarea_field(wp_unslash($_POST['safe'] ?? '')),
-        ], false);
+            'disposable' => $text('disposable'),
+            'safe'       => $text('safe'),
+            'blocked'    => $text('blocked'),
+            'namewords'  => $text('namewords'),
+            'namemax'    => absint($_POST['namemax'] ?? 0),
+            'check_acym' => empty($_POST['check_acym']) ? 0 : 1,
+            'check_wp'   => empty($_POST['check_wp']) ? 0 : 1,
+            'schedule'   => $schedule,
+            'notify'     => empty($_POST['notify']) ? 0 : 1,
+            'logdays'    => max(1, absint($_POST['logdays'] ?? 90)),
+        ]);
+        if ($schedule !== $old) {
+            wp_clear_scheduled_hook('aec_scheduled_scan');
+            wp_clear_scheduled_hook('aec_scheduled_step');
+            if ($schedule) {
+                wp_schedule_event(time() + HOUR_IN_SECONDS, $schedule, 'aec_scheduled_scan');
+            }
+        }
         self::back('saved', 0, 'settings');
     }
 
@@ -491,12 +684,16 @@ final class Acym_Email_Check
             echo '<div class="notice notice-warning"><p>' . esc_html(sprintf(self::messages()['changed'], $changed)) . '</p></div>';
         }
         echo '<h2 class="nav-tab-wrapper">';
-        foreach (['results' => __('Suspicious', 'acym-email-check'), 'safe' => __('Safe', 'acym-email-check'), 'settings' => __('Settings', 'acym-email-check')] as $key => $label) {
+        foreach (['results' => __('Suspicious', 'acym-email-check'), 'safe' => __('Safe', 'acym-email-check'), 'test' => __('Single test', 'acym-email-check'), 'log' => __('Log', 'acym-email-check'), 'settings' => __('Settings', 'acym-email-check')] as $key => $label) {
             printf('<a class="nav-tab %s" href="%s">%s</a>', $tab === $key ? 'nav-tab-active' : '', esc_url(admin_url('tools.php?page=' . self::SLUG . '&tab=' . $key)), esc_html($label));
         }
         echo '</h2>';
         if ($tab === 'settings') {
             self::settings_form();
+        } elseif ($tab === 'test') {
+            self::single_test();
+        } elseif ($tab === 'log') {
+            self::log_list();
         } else {
             self::listing($tab === 'safe');
         }
@@ -506,13 +703,81 @@ final class Acym_Email_Check
     private static function settings_form()
     {
         $s = self::settings();
+        $area = function ($key, $label) use ($s) {
+            echo '<p><label>' . esc_html($label) . '<br><textarea name="' . esc_attr($key) . '" rows="4" cols="60">' . esc_textarea($s[$key]) . '</textarea></label></p>';
+        };
+        $number = function ($key, $label) use ($s) {
+            echo '<p><label>' . esc_html($label) . '<br><input type="number" min="0" name="' . esc_attr($key) . '" value="' . (int) $s[$key] . '"></label></p>';
+        };
+        $box = function ($key, $label) use ($s) {
+            echo '<p><label><input type="checkbox" name="' . esc_attr($key) . '" value="1" ' . checked($s[$key], 1, false) . '> ' . esc_html($label) . '</label></p>';
+        };
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="aec_settings">';
         wp_nonce_field('aec_settings');
-        echo '<p><label>' . esc_html__('Threshold (1–100)', 'acym-email-check') . '<br><input type="number" name="threshold" min="1" max="100" value="' . (int) $s['threshold'] . '"></label></p>';
-        echo '<p><label>' . esc_html__('Additional disposable domains', 'acym-email-check') . '<br><textarea name="disposable" rows="6" cols="60">' . esc_textarea($s['disposable']) . '</textarea></label></p>';
-        echo '<p><label>' . esc_html__('Exceptions (addresses or domains)', 'acym-email-check') . '<br><textarea name="safe" rows="6" cols="60">' . esc_textarea($s['safe']) . '</textarea></label></p>';
+        echo '<h2>' . esc_html(__('Rules', 'acym-email-check')) . '</h2>';
+        $number('threshold', __('Threshold (1–100)', 'acym-email-check'));
+        $area('safe', __('Exceptions (addresses or domains)', 'acym-email-check'));
+        $area('blocked', __('Blocked addresses, domains or endings such as .ru', 'acym-email-check'));
+        $area('disposable', __('Additional disposable domains', 'acym-email-check'));
+        $area('namewords', __('Forbidden words in names (comma separated)', 'acym-email-check'));
+        $number('namemax', __('Maximum name length (0 = no limit)', 'acym-email-check'));
+        echo '<h2>' . esc_html(__('Protection at signup', 'acym-email-check')) . '</h2>';
+        $box('check_acym', __('Check new AcyMailing subscribers', 'acym-email-check'));
+        $box('check_wp', __('Check WordPress and WooCommerce registrations', 'acym-email-check'));
+        echo '<h2>' . esc_html(__('Scheduled scan and log', 'acym-email-check')) . '</h2>';
+        echo '<p><label>' . esc_html(__('Scan automatically', 'acym-email-check')) . '<br><select name="schedule">';
+        foreach (['' => __('Off', 'acym-email-check'), 'aec_weekly' => __('Weekly', 'acym-email-check'), 'aec_monthly' => __('Monthly', 'acym-email-check')] as $value => $label) {
+            echo '<option value="' . esc_attr($value) . '" ' . selected($s['schedule'], $value, false) . '>' . esc_html($label) . '</option>';
+        }
+        echo '</select></label></p>';
+        $box('notify', __('Send an e-mail to the administrator when something is found', 'acym-email-check'));
+        $number('logdays', __('Keep log entries for this many days', 'acym-email-check'));
         submit_button(__('Save', 'acym-email-check'));
         echo '</form>';
+    }
+
+    private static function single_test()
+    {
+        $email = '';
+        $name = '';
+        if (isset($_POST['aec_email'])) {
+            check_admin_referer('aec_test');
+            $email = sanitize_text_field(wp_unslash($_POST['aec_email']));
+            $name = sanitize_text_field(wp_unslash($_POST['aec_name'] ?? ''));
+        }
+        echo '<form method="post">';
+        wp_nonce_field('aec_test');
+        echo '<p><label>' . esc_html(__('E-mail', 'acym-email-check')) . '<br><input type="text" class="regular-text" name="aec_email" value="' . esc_attr($email) . '" required></label></p>';
+        echo '<p><label>' . esc_html(__('Name', 'acym-email-check')) . '<br><input type="text" class="regular-text" name="aec_name" value="' . esc_attr($name) . '"></label></p>';
+        submit_button(__('Test', 'acym-email-check'));
+        echo '</form>';
+        if ($email === '') {
+            return;
+        }
+        // Wie ein unbestätigter Abonnent ohne Klicks und Bounces.
+        list($score, $reasons) = self::evaluate((object) ['email' => $email, 'name' => $name, 'confirmed' => 0], false, 0);
+        $listed = $score >= (int) self::settings()['threshold'];
+        echo '<p><strong>' . esc_html(sprintf(__('Score: %d', 'acym-email-check'), $score)) . '</strong> – ';
+        echo esc_html($listed ? __('would be listed as suspicious', 'acym-email-check') : __('would not be listed', 'acym-email-check')) . '</p>';
+        echo '<p>' . esc_html(self::format_reasons(wp_json_encode($reasons))) . '</p>';
+    }
+
+    private static function log_list()
+    {
+        global $wpdb;
+        $rows = $wpdb->get_results('SELECT * FROM ' . self::table('aec_log') . ' ORDER BY id DESC LIMIT 500');
+        $actions = [
+            'blocked' => __('Signup blocked', 'acym-email-check'), 'deleted' => __('Deleted', 'acym-email-check'), 'deactivated' => __('Deactivated', 'acym-email-check'),
+            'safe' => __('Marked as safe', 'acym-email-check'), 'unmarked' => __('Mark removed', 'acym-email-check'),
+        ];
+        echo '<p>' . esc_html(__('The latest 500 entries', 'acym-email-check')) . '</p><table class="widefat striped"><thead><tr><th>'
+            . esc_html(__('Date', 'acym-email-check')) . '</th><th>' . esc_html(__('Action', 'acym-email-check')) . '</th><th>' . esc_html(__('E-mail', 'acym-email-check')) . '</th><th>'
+            . esc_html(__('Reasons', 'acym-email-check')) . '</th></tr></thead><tbody>';
+        foreach ($rows as $row) {
+            echo '<tr><td>' . esc_html(get_date_from_gmt($row->created)) . '</td><td>' . esc_html($actions[$row->action] ?? $row->action)
+                . '</td><td>' . esc_html($row->email) . '</td><td>' . esc_html(self::format_reasons($row->reasons)) . '</td></tr>';
+        }
+        echo '</tbody></table>';
     }
 
     private static function listing($safe)

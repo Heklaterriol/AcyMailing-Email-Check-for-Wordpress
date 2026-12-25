@@ -154,3 +154,105 @@ msgstr "%d geprüft …"
 msgid "Error:"
 msgstr "Fehler:"
 
+msgid "Please enter a valid name."
+msgstr "Bitte gib einen gültigen Namen ein."
+
+msgid "Please enter a valid e-mail address."
+msgstr "Bitte gib eine gültige E-Mail-Adresse ein."
+
+msgid "The scheduled scan found %d suspicious subscribers."
+msgstr "Die geplante Prüfung hat %d verdächtige Abonnenten gefunden."
+
+msgid "Rules"
+msgstr "Regeln"
+
+msgid "Blocked addresses, domains or endings such as .ru"
+msgstr "Gesperrte Adressen, Domains oder Endungen wie .ru"
+
+msgid "Forbidden words in names (comma separated)"
+msgstr "Verbotene Wörter in Namen (durch Komma getrennt)"
+
+msgid "Maximum name length (0 = no limit)"
+msgstr "Maximale Namenslänge (0 = keine Grenze)"
+
+msgid "Protection at signup"
+msgstr "Schutz bei der Anmeldung"
+
+msgid "Check new AcyMailing subscribers"
+msgstr "Neue AcyMailing-Abonnenten prüfen"
+
+msgid "Check WordPress and WooCommerce registrations"
+msgstr "WordPress- und WooCommerce-Registrierungen prüfen"
+
+msgid "Scheduled scan and log"
+msgstr "Geplante Prüfung und Protokoll"
+
+msgid "Scan automatically"
+msgstr "Automatisch prüfen"
+
+msgid "Off"
+msgstr "Aus"
+
+msgid "Weekly"
+msgstr "Wöchentlich"
+
+msgid "Monthly"
+msgstr "Monatlich"
+
+msgid "Send an e-mail to the administrator when something is found"
+msgstr "E-Mail an den Administrator, wenn etwas gefunden wird"
+
+msgid "Keep log entries for this many days"
+msgstr "Protokoll so viele Tage aufbewahren"
+
+msgid "Test"
+msgstr "Testen"
+
+msgid "Score: %d"
+msgstr "Punkte: %d"
+
+msgid "would be listed as suspicious"
+msgstr "würde als verdächtig aufgelistet"
+
+msgid "would not be listed"
+msgstr "würde nicht aufgelistet"
+
+msgid "Signup blocked"
+msgstr "Anmeldung blockiert"
+
+msgid "Deleted"
+msgstr "Gelöscht"
+
+msgid "Deactivated"
+msgstr "Deaktiviert"
+
+msgid "Marked as safe"
+msgstr "Als unbedenklich markiert"
+
+msgid "Mark removed"
+msgstr "Markierung entfernt"
+
+msgid "The latest 500 entries"
+msgstr "Die letzten 500 Einträge"
+
+msgid "Date"
+msgstr "Datum"
+
+msgid "Action"
+msgstr "Aktion"
+
+msgid "Single test"
+msgstr "Einzeltest"
+
+msgid "Log"
+msgstr "Protokoll"
+
+msgid "Blocked by your list"
+msgstr "Auf deiner Sperrliste"
+
+msgid "Forbidden word in name: %s"
+msgstr "Verbotenes Wort im Namen: %s"
+
+msgid "Name too long"
+msgstr "Name zu lang"
+
