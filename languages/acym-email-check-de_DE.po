@@ -1,0 +1,156 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: de_DE\n"
+
+msgid "Rates AcyMailing subscribers for suspicious e-mail addresses. Delete, deactivate or mark them as safe."
+msgstr "Bewertet AcyMailing-Abonnenten nach verdächtigen E-Mail-Adressen. Löschen, deaktivieren oder als unbedenklich markieren."
+
+msgid "Nothing selected."
+msgstr "Nichts ausgewählt."
+
+msgid "Mark removed from %d entries."
+msgstr "Markierung entfernt für %d Einträge."
+
+msgid "%d entries marked as safe."
+msgstr "%d Einträge als unbedenklich markiert."
+
+msgid "%d subscribers deactivated."
+msgstr "%d Abonnenten deaktiviert."
+
+msgid "%d subscribers deleted."
+msgstr "%d Abonnenten gelöscht."
+
+msgid "%d subscribers could not be deleted, the others were removed."
+msgstr "%d Abonnenten konnten nicht gelöscht werden, die übrigen wurden entfernt."
+
+msgid "%d entries have changed since the scan and were not processed. Please scan again."
+msgstr "%d Einträge haben sich seit der Prüfung geändert und wurden nicht bearbeitet. Bitte neu prüfen."
+
+msgid "AcyMailing could not be loaded, nothing was changed."
+msgstr "AcyMailing konnte nicht geladen werden, nichts geändert."
+
+msgid "%d suspicious entries could not be saved and are missing from the list."
+msgstr "%d verdächtige Einträge konnten nicht gespeichert werden und fehlen in der Liste."
+
+msgid "Settings saved. Please scan again."
+msgstr "Einstellungen gespeichert. Bitte neu prüfen."
+
+msgid "Invalid syntax"
+msgstr "Ungültige Syntax"
+
+msgid "Domain does not accept e-mail"
+msgstr "Domain nimmt keine E-Mails an"
+
+msgid "Link in name"
+msgstr "Link im Namen"
+
+msgid "Disposable domain"
+msgstr "Wegwerf-Domain"
+
+msgid "Typo? Meant %s"
+msgstr "Tippfehler? Gemeint %s"
+
+msgid "Bounce recorded"
+msgstr "Bounce erfasst"
+
+msgid "Unusually many dots"
+msgstr "Auffällig viele Punkte"
+
+msgid "Long consonant sequence"
+msgstr "Lange Konsonantenfolge"
+
+msgid "Hardly any vowels"
+msgstr "Kaum Vokale"
+
+msgid "Many digits"
+msgstr "Viele Ziffern"
+
+msgid "Role address"
+msgstr "Rollenadresse"
+
+msgid "Name looks random"
+msgstr "Name wirkt zufällig"
+
+msgid "Not confirmed"
+msgstr "Nicht bestätigt"
+
+msgid "E-mail check"
+msgstr "E-Mail-Check"
+
+msgid "AcyMailing E-mail Check"
+msgstr "AcyMailing E-Mail-Check"
+
+msgid "Permission denied"
+msgstr "Keine Berechtigung"
+
+msgid "Database error:"
+msgstr "Datenbankfehler:"
+
+msgid "AcyMailing table not found."
+msgstr "AcyMailing-Tabelle nicht gefunden."
+
+msgid "Suspicious"
+msgstr "Verdächtig"
+
+msgid "Safe"
+msgstr "Unbedenklich"
+
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgid "Threshold (1–100)"
+msgstr "Schwellenwert (1–100)"
+
+msgid "Additional disposable domains"
+msgstr "Zusätzliche Wegwerf-Domains"
+
+msgid "Exceptions (addresses or domains)"
+msgstr "Ausnahmen (Adressen oder Domains)"
+
+msgid "Save"
+msgstr "Speichern"
+
+msgid "Start scan"
+msgstr "Prüfung starten"
+
+msgid "Entries: %d"
+msgstr "Einträge: %d"
+
+msgid "E-mail"
+msgstr "E-Mail"
+
+msgid "Marked on"
+msgstr "Markiert am"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Score"
+msgstr "Punkte"
+
+msgid "Reasons"
+msgstr "Gründe"
+
+msgid "Remove mark"
+msgstr "Markierung entfernen"
+
+msgid "Mark as safe"
+msgstr "Unbedenklich"
+
+msgid "Deactivate selected?"
+msgstr "Ausgewählte deaktivieren?"
+
+msgid "Permanently delete selected?"
+msgstr "Ausgewählte endgültig löschen?"
+
+msgid "Deactivate"
+msgstr "Deaktivieren"
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "%d checked …"
+msgstr "%d geprüft …"
+
+msgid "Error:"
+msgstr "Fehler:"
+
